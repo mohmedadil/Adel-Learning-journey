@@ -125,7 +125,7 @@ Servers running outside Azure (on-premises, edge, other clouds) are hard to mana
 
 ## 3. Implementation Steps
 
-> Screenshots are stored in the [`screenshot/`](./screenshot/) subfolder.
+> Screenshots are stored in the [`ScreenShot/`](./ScreenShot/) subfolder.
 
 ### Phase 1 – Hyper-V Host and Nested VMs
 
@@ -135,7 +135,7 @@ A Windows Server 2025 Datacenter Azure VM (`team-1-hyper-v`) was used as the Hyp
 
 **VM size (from the creation review page):** Standard B2as_v2, x64, availability zone 1.
 
-![Azure VM review page for team-1-hyper-v](./screenshot/01-azure-vm-review.png)
+![Azure VM review page for team-1-hyper-v](./ScreenShot/01-azure-vm-review.png)
 
 *Figure 1: Create-VM review page for `team-1-hyper-v`: Windows Server 2025 Datacenter, Standard B2as_v2, Austria East, RDP (3389) open. The portal warns that open RDP is only recommended for testing.*
 
@@ -164,7 +164,7 @@ Two guests were created in Hyper-V:
 | Windows | Hyper-V VM name `Win 11` (1500 MB assigned memory), OS Windows Server 2022 Standard Evaluation |
 | Linux | Hyper-V VM name `Linux` (2500 MB assigned memory), Ubuntu 26.04 LTS, hostname `ma-Virtual-Machine` |
 
-![Hyper-V Manager with both guests running, and Azure Arc machines list](./screenshot/03-hyperv-manager-and-arc-machines.png)
+![Hyper-V Manager with both guests running, and Azure Arc machines list](./ScreenShot/03-hyperv-manager-and-arc-machines.png)
 
 *Figure 2: Hyper-V Manager (over RDP to `TEAM-1-HYPER-V`) shows `Linux` and `Win 11` both Running. Behind it, Azure Arc → Machines (resource group `team-1-arc`) lists `ma-Virtual-Machine` and `WIN-27OAKMC7OQF`.*
 
@@ -232,7 +232,7 @@ Microsoft.HybridConnectivity = Registered
 
 5. Verified in **Azure Arc → Machines** that the Windows server shows **Connected**.
 
-![Windows guest connected in Azure Arc](./screenshot/10-windows-arc-connected.png)
+![Windows guest connected in Azure Arc](./ScreenShot/10-windows-arc-connected.png)
 
 *Figure 3: `WIN-27OAKMC7OQF` shows **Connected** under Arc agent status in resource group `team-1-arc`. The RDP session to `team-1-hyper-v` shows the `Win 11` guest desktop with the downloaded onboarding script.*
 
@@ -390,7 +390,7 @@ Set-Content -Path "$env:TEMP\ssh-config.json" `
 - The first-connection host key prompt (`ED25519`), answered `yes`, followed by a password prompt for user `ma`.
 - The Ubuntu 26.04.1 LTS welcome banner, the prompt `ma@ma-Virtual-Machine:~$`, and `whoami` returning `ma`.
 
-![Successful az ssh arc session to ma-Virtual-Machine](./screenshot/19-arc-ssh-session.png)
+![Successful az ssh arc session to ma-Virtual-Machine](./ScreenShot/19-arc-ssh-session.png)
 
 *Figure 4: Successful interactive SSH login to the Ubuntu server through Azure Arc. In the portal behind the terminal, `ma-Virtual-Machine` shows status **Connected**, agent version `1.70.03595.1654`, and resource group `team-1-arc`.*
 
