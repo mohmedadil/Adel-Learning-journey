@@ -1,407 +1,233 @@
-# CloudMart – Azure Virtual Desktop (AVD) Lab
+# CloudMart — Azure Virtual Desktop + FSLogix
 
-> **Purpose:** Presentation-ready implementation record of the CloudMart Azure Virtual Desktop lab.  
-> **Deployment method:** Azure Portal for resource creation and configuration; Azure CLI (Bash) for inspection, validation, and VM power management.  
-> **Region:** East US (`eastus`)  
-> **Resource Group:** `Adel-res`
+> Pooled Azure Virtual Desktop with Microsoft Entra ID–joined Windows multi-session hosts and FSLogix Profile Containers on Azure Files. Region: East US. Resource group: Adel-res.
 
----
+## Results
 
-## 1. Project objective
+| Capability | Status |
+|---|---|
+| Pooled host pool CloudMart-SH | Deployed |
+| Session hosts cloudmart-0 and cloudmart-1 | Deployed |
+| Entra ID join and AVD sign-in | Successful |
+| Azure Files Entra Kerberos authentication | Successful on the working storage account |
+| SMB read/write | Verified |
+| FSLogix Profile Containers | Configured |
+| VHDX profiles for cloudmart1 and cloudmart2 | Created |
+| Cross-host roaming | Final validation pending |
+| NTFS ACL hardening | Follow-up required |
 
-Deploy a pooled Azure Virtual Desktop environment with two Windows multi-session session hosts, publish a desktop through an AVD Workspace, assign user access, and successfully connect to a desktop session.
-
-## 2. Final architecture and resource inventory
+## Architecture
 
 | Component | Value |
 |---|---|
-| Subscription resource group | `Adel-res` |
-| Azure region | East US (`eastus`) |
-| Virtual Network | `CloudMart-AVD-VNet` |
-| VNet address space | `10.20.0.0/16` |
-| Subnet | `AVD-Subnet` |
-| Subnet address range | `10.20.1.0/24` |
-| Host Pool | `CloudMart-SH` |
-| Host Pool type | Pooled |
-| Load balancing | Breadth-first |
-| Maximum sessions | 2 |
-| Session hosts | 2 |
-| VM size selected after SKU issue | `Standard_D2s_v5` |
-| VM disk | Standard SSD |
-| VM public IP / inbound ports | No public IP; no inbound ports opened |
-| Workspace | `CloudMart-Workspace` |
-| Identity configuration | Microsoft Entra ID Join |
-| Outbound connectivity | NAT Gateway associated with `AVD-Subnet` |
+| Resource group / region | Adel-res / East US |
+| VNet | CloudMart-AVD-VNet (10.20.0.0/16) |
+| Subnet | AVD-Subnet (10.20.1.0/24) |
+| NAT Gateway / Public IP | CloudMart-AVD-NAT / CloudMart-AVD-NAT-PIP |
+| Host pool | CloudMart-SH (Pooled, Breadth-first, max 2 sessions) |
+| Session hosts | cloudmart-0, cloudmart-1 |
+| VM size / OS disk | Standard_D2s_v5 / Standard SSD |
+| Workspace | CloudMart-Workspace |
+| Identity | Microsoft Entra ID Join |
+| Azure Files share | fslogix-adel |
+| Profile format | FSLogix VHDX |
+| Authentication | Microsoft Entra Kerberos |
 
-### VM inventory note
+The resource group also contained avd-vm-0 and avd-vm-1. They are not the two session hosts documented here. Confirm host-pool membership before powering VMs on or off. Session hosts have no public IPs and no inbound ports; NAT Gateway is used for outbound connectivity only.
 
-A CLI inventory showed four VMs in `Adel-res`:
+## AVD deployment
 
-- `avd-vm-0`
-- `avd-vm-1`
-- `cloudmart-0`
-- `cloudmart-1`
+1. Created Adel-res in East US.
+2. Created CloudMart-AVD-VNet with 10.20.0.0/16 and AVD-Subnet with 10.20.1.0/24.
+3. Created a Standard Static Public IP and NAT Gateway, then associated the NAT Gateway with AVD-Subnet. This was required after the AVD DSC extension could not download its configuration package while outbound access was unavailable.
+4. Created pooled host pool CloudMart-SH with Breadth-first load balancing, maximum session limit 2, and two Windows multi-session VMs joined to Microsoft Entra ID.
+5. Created CloudMart-Workspace and associated the host pool's Desktop Application Group.
+6. Assigned users to the Desktop Application Group.
+7. Assigned Virtual Machine User Login on both session-host VMs.
+8. Appended targetisaadjoined:i:1 to the host pool's existing Custom RDP Properties. Existing settings were preserved. AVD desktop sign-in then succeeded.
 
-The AVD portal showed two healthy session hosts in `CloudMart-SH`. Do not assume all four VMs are AVD session hosts. Use the names shown under **CloudMart-SH → Session hosts** to identify the two AVD machines before starting or deallocating them.
+### Deployment issue: VM SKU
 
----
+Standard_D2as_v5 was unavailable in East US (SkuNotAvailable). The deployment was retried with Standard_D2s_v5.
 
-## 3. Deployment steps
+![Initial host-pool deployment attempt with unavailable SKU](screenshot/images/bandicam%202026-12-12%2016-54-27-926.jpg)
 
-### Step 1 – Create the resource group
+![Both final session hosts available](screenshot/images/bandicam%202026-12-12%2020-22-33-515.jpg)
 
-In Azure Portal:
+![Host-pool overview](screenshot/images/bandicam%202026-12-12%2018-35-11-578.jpg)
 
-1. Open **Resource groups**.
-2. Select **Create**.
-3. Select the subscription.
-4. Enter resource group name `Adel-res`.
-5. Select region **East US**.
-6. Select **Review + create**, then **Create**.
+![Desktop Application Group linked to workspace](screenshot/images/bandicam%202026-12-12%2019-40-11-478.jpg)
 
-### Step 2 – Create the Virtual Network and subnet
+![Users assigned to the application group](screenshot/images/bandicam%202026-12-12%2019-40-14-352.jpg)
 
-In Azure Portal:
+![Virtual Machine User Login role assignment](screenshot/images/bandicam%202026-12-12%2020-18-49-032.jpg)
 
-1. Open **Virtual networks** → **Create**.
-2. Select resource group `Adel-res`.
-3. Set the VNet name to `CloudMart-AVD-VNet`.
-4. Select region **East US**.
-5. Set the address space to `10.20.0.0/16`.
-6. Create subnet `AVD-Subnet` with address range `10.20.1.0/24`.
-7. Review and create the VNet.
+![Custom RDP properties](screenshot/images/bandicam%202026-12-12%2020-17-43-145.jpg)
 
-![Virtual network validation passed](screenshot/images/bandicam_2026-12-12_16-45-27-172.jpg)
+![AVD desktop session](screenshot/images/bandicam%202026-12-12%2019-48-36-774.jpg)
 
-### Step 3 – Configure outbound internet connectivity using NAT Gateway
+## FSLogix and Azure Files
 
-The session-host subnet initially had no NAT Gateway and `defaultOutboundAccess` was `false`. The AVD VM extension later failed to download its configuration package, so explicit outbound connectivity was configured.
+### Windows and FSLogix prerequisites
 
-In Azure Portal:
+The tested session-host OS reported Windows 11 24H2, build 26100, UBR 10251 (26100.10251). The product-name field may display Windows 10 Enterprise multi-session even though build 26100 belongs to the Windows 11 24H2 build family.
 
-1. Create a **Standard, Static** Public IP address named `CloudMart-AVD-NAT-PIP`.
-2. Create a NAT Gateway named `CloudMart-AVD-NAT`.
-3. Use the same region as the VNet (East US).
-4. Associate the Public IP with the NAT Gateway.
-5. Open the NAT Gateway's **Subnet association** settings.
-6. Associate it with `CloudMart-AVD-VNet` → `AVD-Subnet`.
+FSLogix Agent was verified on cloudmart-0: version 3.26.826.17182; service frxsvc was Running. Verify the agent and service independently on both hosts.
 
-**Important:** A NAT Gateway provides outbound connectivity. It does not provide unsolicited inbound access to the VMs and is not a reason to expose RDP publicly.
+### First storage account: authentication blocker
 
-### Step 4 – Create the AVD Host Pool and session-host VMs
+The first account used a 100 GiB share named fslogix-profiles. Entra Kerberos was enabled and SMB share roles were assigned. TCP port 445 was reachable from cloudmart-0, but File Explorer displayed: “The system cannot contact a domain controller to service the authentication request.”
 
-In Azure Portal:
+The app registration showed Microsoft Graph delegated permissions openid, profile, and User.Read without the required admin-consent state. The operator could not grant tenant-wide consent. This first storage account was not used for the successful profile test.
 
-1. Search for **Azure Virtual Desktop**.
-2. Open **Host pools** → **Create**.
-3. Select resource group `Adel-res` and region **East US**.
-4. Set host pool name to `CloudMart-SH`.
-5. Choose **Pooled** host pool type.
-6. Choose **Breadth-first** load balancing.
-7. Set maximum session limit to `2`.
-8. Configure the session-host deployment for **2** Windows multi-session VMs.
-9. Select VNet `CloudMart-AVD-VNet` and subnet `AVD-Subnet`.
-10. Configure the session hosts for **Microsoft Entra ID Join**.
-11. Keep the VMs without public IP addresses and do not open inbound ports.
-12. Use Standard SSD for the OS disk.
-13. Complete validation and create the host pool and session hosts.
+### Working storage account
 
-**VM size deployment issue:** The initial size `Standard_D2as_v5` was unavailable in East US. The deployment returned `SkuNotAvailable`. The selected size was changed to `Standard_D2s_v5`, and deployment continued.
+The lab switched to an existing storage account in the same subscription that already had Entra Kerberos configured. Before use, the following were verified:
 
-![First attempt: host pool review with Standard_D2as_v5](screenshot/images/bandicam_2026-12-12_16-54-27-926.jpg)
+- Identity source: Microsoft Entra Kerberos enabled.
+- Admin consent: granted.
+- App manifest: kdc_enable_cloud_group_sids present.
+- Operator permission: Owner inherited from subscription.
+- Networking: enabled from all networks.
 
-![Final session hosts: both available](screenshot/images/bandicam_2026-12-12_20-22-33-515.jpg)
+Identity-based access settings were not changed. Default share-level permission remained disabled.
 
-![Host pool overview: two machines can connect](screenshot/images/bandicam_2026-12-12_18-35-11-578.jpg)
+**Documentation item:** The supplied notes identify the working storage account as <storage-account> but do not include its actual resource name. Replace this placeholder in the commands below with the real name before reuse. Do not use cloudmartfslogix177465; that was the first, blocked account.
 
-### Step 5 – Create the Workspace
+### Share permissions and SMB validation
 
-In Azure Portal:
+Created Azure Files share fslogix-adel and assigned Storage File Data SMB Share Contributor to cloudmart1. cloudmart2 was also able to create a profile.
 
-1. Open **Azure Virtual Desktop** → **Workspaces**.
-2. Select **Create**.
-3. Choose resource group `Adel-res` and region **East US**.
-4. Set workspace name to `CloudMart-Workspace`.
-5. Create the Workspace.
+In a normal, non-elevated PowerShell session signed in as the cloud-only user, these tests succeeded:
 
-### Step 6 – Associate the Desktop Application Group with the Workspace
+~~~powershell
+klist get cifs/<storage-account>.file.core.windows.net
+Get-ChildItem '\<storage-account>.file.core.windows.net\fslogix-adel' -ErrorAction Stop
+New-Item -ItemType Directory -Path '\<storage-account>.file.core.windows.net\fslogix-adel\test'
+~~~
 
-1. Open `CloudMart-Workspace`.
-2. Select **Application groups**.
-3. Select **Add**.
-4. Choose the Desktop Application Group belonging to host pool `CloudMart-SH`.
-5. Save the association.
+The CIFS service ticket was retrieved and Azure Files read/write access succeeded.
 
-![Desktop application group linked to the workspace](screenshot/images/bandicam_2026-12-12_19-40-11-478.jpg)
+![FSLogix and Azure Files evidence](screenshot/images/bandicam%202026-12-14%2011-57-40-167.jpg)
 
-### Step 7 – Add users to the Desktop Application Group
+![FSLogix implementation evidence](screenshot/images/bandicam%202026-12-14%2013-00-55-273.jpg)
 
-1. Open the Desktop Application Group associated with `CloudMart-SH`.
-2. Open **Assignments**.
-3. Select **Add**.
-4. Select the required Microsoft Entra ID user accounts.
-5. Save the assignments.
+![FSLogix implementation evidence](screenshot/images/bandicam%202026-12-14%2013-01-32-238.jpg)
 
-![CloudMart users in Microsoft Entra ID](screenshot/images/bandicam_2026-12-12_20-20-05-539.jpg)
+### Configure FSLogix on both session hosts
 
-![Users assigned to the application group](screenshot/images/bandicam_2026-12-12_19-40-14-352.jpg)
+The following configuration was applied through Azure Portal → Virtual Machines → session host → Run command → RunPowerShellScript on each host. Replace <storage-account> with the working account name.
 
-The account performing the assignment needs sufficient Azure RBAC permissions to create role assignments. If the portal reports an authorization error, an administrator with the appropriate role-assignment permission must perform the assignment.
+**Warning:** DeleteLocalProfileWhenVHDShouldApply can delete an existing local profile when the FSLogix profile should apply. Back up required local data first.
 
-### Step 8 – Assign VM sign-in permission
-
-The user needs both AVD application access and permission to sign in to the session-host VMs.
-
-For **each of the two AVD session-host VMs**:
-
-1. Open the VM in Azure Portal.
-2. Select **Access control (IAM)**.
-3. Select **Add** → **Add role assignment**.
-4. Search for and select `Virtual Machine User Login`.
-5. Select **Next**.
-6. Select **User, group, or service principal**.
-7. Select the test user (the account used in this lab was `cloudmart5@gbgacademy.cloud`).
-8. Select **Review + assign**.
-
-![Adding the Virtual Machine User Login role on avd-vm-0](screenshot/images/bandicam_2026-12-12_20-18-49-032.jpg)
-
-The two roles have different purposes:
-
-- `Desktop Virtualization User`: allows the user to access the assigned AVD desktop/application group.
-- `Virtual Machine User Login`: allows the user to sign in to the session-host VM.
-
-### Step 9 – Configure Custom RDP Properties for Entra ID joined session hosts
-
-The first connection attempt reached the Windows sign-in screen but failed even though the password was believed to be correct.
-
-In Azure Portal:
-
-1. Open host pool `CloudMart-SH`.
-2. Open **RDP Properties**.
-3. Locate **Custom RDP Properties**.
-4. Preserve the existing properties.
-5. Append this property:
-
-```text
-targetisaadjoined:i:1
-```
-
-The existing properties included:
-
-```text
-drivestoredirect:s:;
-usbdevicestoredirect:s:;
-redirectclipboard:i:0;
-redirectprinters:i:0;
-audiomode:i:0;
-videoplaybackmode:i:1;
-devicestoredirect:s:*;
-redirectcomports:i:1;
-redirectsmartcards:i:1;
-enablecredsspsupport:i:1;
-redirectwebauthn:i:1;
-use multimon:i:1
-```
-
-The new property was appended to the existing Custom RDP Properties; the existing settings were not intentionally removed.
-
-6. Save the RDP Properties.
-
-![Custom RDP properties saved](screenshot/images/bandicam_2026-12-12_20-17-43-145.jpg)
-7. Sign out of the web client / Windows App and reconnect.
-
-**Result:** The desktop session opened successfully after this setting was added.
-
-![SessionDesktop in Windows App](screenshot/images/bandicam_2026-12-12_19-48-36-774.jpg)
-
-![Signed in to the desktop as cloudmart1](screenshot/images/bandicam_2026-12-12_20-17-13-914.jpg)
-
----
-
-## 4. Azure CLI commands used during the lab
-
-The following commands are the CLI commands preserved in the lab conversation. Resource creation/configuration above was performed through the Azure Portal; commands are not invented for steps where the exact CLI command was not recorded.
-
-### 4.1 List VMs and their power states
-
-```bash
-az vm list \
-  --resource-group Adel-res \
-  --show-details \
-  --query "[].{Name:name,State:powerState,Location:location}" \
-  -o table
-```
-
-The VM inventory included `avd-vm-0`, `avd-vm-1`, `cloudmart-0`, and `cloudmart-1`, all shown as running at the time of that check.
-
-### 4.2 List the AVD host pools
-
-The `desktopvirtualization` CLI extension was required. Azure CLI prompted to install it when the command was first used.
-
-```bash
-az desktopvirtualization hostpool list \
-  -g Adel-res \
-  --query "[].{Name:name,State:provisioningState,Type:hostPoolType}" \
-  -o table
-```
-
-Observed host pool:
-
-```text
-Name          Type
-------------  -----
-CloudMart-SH  Pooled
-```
-
-### 4.3 Attempt to list session hosts using the CLI
-
-This command was attempted but was not recognized by the installed CLI version:
-
-```bash
-az desktopvirtualization sessionhost list \
-  --resource-group Adel-res \
-  --host-pool-name CloudMart-SH \
-  --query "[].{Name:name,Status:status,UpdateState:allowNewSession}" \
-  -o table
-```
-
-Error received:
-
-```text
-'sessionhost' is misspelled or not recognized by the system.
-```
-
-The session-host health was therefore checked in the Azure Portal under **CloudMart-SH → Session hosts**. The portal showed two healthy/connectable hosts.
-
-### 4.4 Inspect host-pool details
-
-```bash
-az desktopvirtualization hostpool show \
-  --resource-group Adel-res \
-  --name CloudMart-SH \
-  -o json
-```
-
-A query for `provisioningState` and `sessionHostManagementType` returned null values in the attempted projection, so those nulls were not treated as proof that the host pool was unhealthy. The Azure Portal was used for the health check.
-
-### 4.5 Deallocate VMs to reduce compute cost
-
-Only deallocate the two VMs confirmed to be the AVD session hosts. The four-VM list in the resource group also contained non-AVD names.
-
-For a specific VM:
-
-```bash
-az vm deallocate \
-  --resource-group Adel-res \
-  --name <VM_NAME>
-```
-
-A loop was also used to deallocate the four VMs that were present in the resource group at that time:
-
-```bash
-for vm in avd-vm-0 avd-vm-1 cloudmart-0 cloudmart-1
-do
-  echo "Deallocating $vm..."
-  az vm deallocate \
-    --resource-group Adel-res \
-    --name "$vm"
-done
-```
-
-**Use that loop only if all four VMs are intended to be stopped.** For this AVD lab, identify the two session-host VM names in the host pool first.
-
-### 4.6 Verify VM power states after deallocation
-
-```bash
-az vm list \
-  --resource-group Adel-res \
-  --show-details \
-  --query "[].{Name:name,State:powerState}" \
-  -o table
-```
-
-Expected state for a deallocated VM:
-
-```text
-VM deallocated
-```
-
-### 4.7 Optional: inspect VM SKU availability
-
-The initial deployment failed because `Standard_D2as_v5` was unavailable in East US. The following command can be used to inspect available sizes in the region:
-
-```bash
-az vm list-skus \
-  --location eastus \
-  --resource-type virtualMachines \
-  --query "[?name=='Standard_D2s_v5' || name=='Standard_D2as_v5'].{Name:name,Restrictions:restrictions}" \
-  -o table
-```
-
----
-
-## 5. Problems encountered and fixes
-
-| Problem | Cause / observation | Resolution |
+~~~powershell
+$k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa\Kerberos\Parameters'
+$p = 'HKLM:\SOFTWARE\FSLogix\Profiles'
+$a = 'HKLM:\Software\Policies\Microsoft\AzureADAccount'
+foreach ($x in $k, $p, $a) {
+    if (-not (Test-Path $x)) { New-Item $x -Force | Out-Null }
+}
+Set-ItemProperty $k CloudKerberosTicketRetrievalEnabled 1 -Type DWord
+Set-ItemProperty $a LoadCredKeyFromProfile 1 -Type DWord
+Set-ItemProperty $p Enabled 1 -Type DWord
+Set-ItemProperty $p VHDLocations @('\\<storage-account>.file.core.windows.net\fslogix-adel') -Type MultiString
+Set-ItemProperty $p VolumeType 'VHDX' -Type String
+Set-ItemProperty $p SizeInMBs 30000 -Type DWord
+Set-ItemProperty $p IsDynamic 1 -Type DWord
+Set-ItemProperty $p DeleteLocalProfileWhenVHDShouldApply 1 -Type DWord
+Set-ItemProperty $p FlipFlopProfileDirectoryName 1 -Type DWord
+~~~
+
+Restarted each session host after applying the configuration.
+
+![FSLogix host configuration](screenshot/images/bandicam%202026-12-14%2014-45-00-260.jpg)
+
+![FSLogix host configuration](screenshot/images/bandicam%202026-12-14%2014-48-11-609.jpg)
+
+### VHDX creation and persistence
+
+The Azure Files share showed:
+
+| User | VHDX file | Session host |
 |---|---|---|
-| `SkuNotAvailable` for `Standard_D2as_v5` | Selected VM SKU was unavailable in East US | Changed VM size to `Standard_D2s_v5` |
-| `Microsoft.PowerShell.DSC` extension failed | Could not download the AVD configuration ZIP from the WVD storage endpoint; subnet had no NAT Gateway and `defaultOutboundAccess` was false | Created Standard Static Public IP and NAT Gateway, then associated NAT Gateway with `AVD-Subnet` |
-| Application Group user assignment failed | Signed-in account did not have permission to create the role assignment | Used an account with appropriate role-assignment permissions / administrator assistance |
-| Windows sign-in failed | User reached Windows sign-in but could not complete sign-in | Assigned `Virtual Machine User Login` on both session-host VMs and added `targetisaadjoined:i:1` to the host pool Custom RDP Properties |
-| CLI session-host list command not recognized | The installed CLI version did not recognize `az desktopvirtualization sessionhost list` | Checked host health through the Azure Portal |
+| cloudmart2 | Profile_cloudmart2.VHDX | cloudmart-0 |
+| cloudmart1 | Profile_cloudmart1.VHDX | cloudmart-1 |
 
-### AVD extension error detail
+![Profile VHDX files](screenshot/images/bandicam%202026-12-14%2014-48-59-299.jpg)
 
-The extension reported `VMExtensionProvisioningError` for `Microsoft.PowerShell.DSC` and failed to download:
+![FSLogix profile validation](screenshot/images/bandicam%202026-12-14%2014-56-04-294.jpg)
 
-```text
-https://wvdportalstorageblob.blob.core.windows.net/galleryartifacts/Configuration_1.0.03607.1693.zip
-```
+A desktop test file was created for cloudmart1 and read successfully after sign-out/sign-in on cloudmart-1.
 
-The network investigation found:
+**Still to verify:** deliberately direct the same user to cloudmart-0 and confirm the same file is available there. Profile creation and persistence on the tested host are demonstrated; the final cross-host roaming test is not complete.
 
-- `defaultOutboundAccess: false`
-- No NAT Gateway associated with the subnet at that point
-- No NSG and no route table associated with the subnet at that point
+![Profile persistence test](screenshot/images/bandicam%202026-12-14%2014-56-36-183.jpg)
 
-The NAT Gateway was then configured to provide outbound connectivity.
+![Additional FSLogix validation](screenshot/images/bandicam%202026-12-14%2015-46-23-931.jpg)
 
----
+## Problems encountered
 
-## 6. Final validation checklist
+| Issue | Resolution / status |
+|---|---|
+| Standard_D2as_v5 unavailable in East US | Changed to Standard_D2s_v5 |
+| AVD DSC extension download failed with outbound access disabled | Added NAT Gateway and Public IP |
+| Application Group assignment authorization error | Used an account with role-assignment permission |
+| Entra ID sign-in failure | Assigned Virtual Machine User Login and added targetisaadjoined:i:1 |
+| First Azure Files account showed domain-controller error | Switched to a preconfigured account with Entra Kerberos and admin consent |
+| CLI did not recognize sessionhost list command | Used Azure Portal → CloudMart-SH → Session hosts |
+| Regional vCPU quota blocked another VM | A quota increase to at least 66 vCPUs was identified for that attempted deployment |
 
-- [x] Resource group and VNet created.
-- [x] AVD subnet created.
-- [x] NAT Gateway and Public IP configured for outbound connectivity.
-- [x] Pooled host pool `CloudMart-SH` created.
-- [x] Two session hosts registered.
-- [x] Workspace `CloudMart-Workspace` created.
-- [x] Desktop Application Group associated with the Workspace.
-- [x] User accounts assigned to the Application Group.
-- [x] `Virtual Machine User Login` assigned on both session-host VMs to the test user.
-- [x] `targetisaadjoined:i:1` added to Custom RDP Properties.
-- [x] Successful connection to the AVD desktop session.
+On the first storage account, dsregcmd showed AzureAdJoined = YES, DomainJoined = NO, and AzureAdPrt = YES. CloudKerberosTicketRetrievalEnabled was set to 1 and CloudTgt = YES appeared after reboot, but CIFS ticket retrieval for that first account still failed. The final working setup used a different, preconfigured storage account.
 
-![Two users signed in at the same time](screenshot/images/bandicam_2026-12-12_20-17-29-207.jpg)
+## Validation checklist
 
-![Active sessions on two different session hosts](screenshot/images/bandicam_2026-12-12_20-21-19-995.jpg)
+### AVD
 
-![Host pool overview after validation](screenshot/images/bandicam_2026-12-12_19-40-01-941.jpg)
+- [x] Resource group, VNet, and subnet created.
+- [x] NAT Gateway and Public IP configured.
+- [x] Pooled host pool and two session hosts deployed.
+- [x] Workspace and Desktop Application Group configured.
+- [x] User assignments and VM sign-in permissions configured.
+- [x] Entra ID RDP property configured.
+- [x] Successful desktop sign-in.
+- [x] Two simultaneous user sessions demonstrated.
 
-## 7. Cost management and shutdown
+![Two users signed in simultaneously](screenshot/images/bandicam%202026-12-12%2020-17-29-207.jpg)
 
-When the lab is not being used:
+![Active sessions on separate session hosts](screenshot/images/bandicam%202026-12-12%2020-21-19-995.jpg)
 
-1. Sign out of the AVD desktop session.
-2. Deallocate the session-host VMs.
-3. Verify their power states using the CLI command in section 4.6.
+![Host-pool overview after validation](screenshot/images/bandicam%202026-12-12%2019-40-01-941.jpg)
 
-**Cost reminder:** VM deallocation stops compute charges for the VM, but managed disks continue to incur charges. NAT Gateway and its Public IP may also continue to incur charges while provisioned. Review Cost Management before leaving the lab idle.
+### Azure Files and FSLogix
 
-Do not delete the VNet, host pool, workspace, session-host VMs, or disks if you intend to resume the lab later.
+- [x] Working storage account identity source checked.
+- [x] Entra Kerberos and admin consent verified on the working account.
+- [x] Cloud-only group SID support setting observed in the app manifest.
+- [x] CIFS service ticket retrieved.
+- [x] Azure Files read/write access tested.
+- [x] FSLogix configured on both session hosts.
+- [x] Profile VHDX created for cloudmart1 and cloudmart2.
+- [x] Desktop test file persisted through sign-out/sign-in on the tested host.
+- [ ] Force a user onto the other session host and verify the same profile data.
+- [ ] Harden and validate NTFS ACLs.
 
----
+## Security and operational follow-ups
 
-## 8. Final outcome
+1. **Harden NTFS ACLs.** The SMB share role does not replace NTFS permissions. The supplied notes say NTFS permissions remain at their defaults. Apply least-privilege permissions suitable for cloud-only identities and validate access with both test users.
+2. **Complete cross-host roaming validation.** Put the current host in drain mode, sign out, reconnect to the other host, and confirm the same desktop test file is available.
+3. **Verify both hosts.** Check FSLogix Agent version and frxsvc state on each session host.
+4. **Protect local profile data.** Back up required local data before enabling DeleteLocalProfileWhenVHDShouldApply.
+5. **Record the working storage-account name.** Replace <storage-account> in reproduction commands with the actual name.
+6. **Review storage networking.** The working account was observed as enabled from all networks. Reassess this setting if adapting the lab for production.
 
-The CloudMart AVD environment was deployed in East US with a pooled host pool and two session hosts. The Desktop Application Group was associated with the workspace, user access and VM sign-in permissions were configured, and the Microsoft Entra ID joined desktop session was successfully opened through the web client.
+## Cost management
+
+When idle, sign out of all AVD sessions, deallocate only the confirmed session-host VMs, verify power state, and review Cost Management. Deallocation stops VM compute charges, but managed disks, Azure Files, NAT Gateway, and the Public IP may continue to incur charges.
+
+Do not delete the resource group, VNet, host pool, workspace, session-host VMs, or disks if the environment is intended to be resumed.
+
+## Final outcome
+
+The CloudMart lab demonstrates a pooled AVD environment with two Entra ID–joined Windows multi-session hosts, a published desktop workspace, and concurrent user sessions. Cloud-only users successfully authenticated to the working Azure Files share with Microsoft Entra Kerberos. FSLogix Profile Containers were configured and VHDX profiles were created for two users.
+
+Profile creation and persistence on the tested host are demonstrated. Cross-host roaming and NTFS ACL hardening remain follow-up work before treating the design as production-ready.
